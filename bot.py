@@ -448,12 +448,12 @@ async def fetch_server_info(ip: str, port: int) -> str:
 
             return (
                 f"[ONLINE] <b>{info.server_name}</b>\n"
-                f"━━━━━━━━━━━━━━━━━━\n"
+                f"──────────────────\n"
                 f"<b>Подключение:</b> <code>connect {ip}:{port}</code>\n"
                 f"<b>Онлайн:</b> {info.player_count}/{info.max_players} (Очередь: {queued})\n"
                 f"<b>Карта:</b> {info.map_name}\n"
                 f"{fps_line}"
-                f"<b>Пинг до бота:</b> {ping} мс (Query: {q_port})\n"
+                f"<b>Пинг до вас:</b> {ping} мс (Query: {q_port})\n"
                 f"<b>Версия:</b> {info.version}\n"
                 f"<i>Обновлено: {time.strftime('%H:%M:%S')}</i>"
             )
@@ -467,7 +467,7 @@ async def fetch_server_info(ip: str, port: int) -> str:
     return (
         f"[OFFLINE] <b>Сервер не отвечает или не найден</b>\n"
         f"Адрес: <code>{ip}:{port}</code>\n"
-        f"<i>Проверены порты {ports_to_try} и база BattleMetrics.</i>"
+        f"<i>Проверил порты {ports_to_try} и базу BattleMetrics.</i>"
     )
 
 
@@ -588,7 +588,7 @@ async def rust_command_reply(cmd: str, args: list[str], user_id: int | None) -> 
             x, z = float(args[0]), float(args[1])
             size = float(args[2]) if len(args) > 2 else MAP_SIZE
         except ValueError:
-            return "Координаты должны быть числами."
+            return "Неверный формат координат."
         return f"Квадрат: {coords_to_grid(x, z, map_size=size)} ({int(size)})"
     if cmd in {"raid"}:
         if not args:
@@ -597,7 +597,7 @@ async def rust_command_reply(cmd: str, args: list[str], user_id: int | None) -> 
         aliases = {"stone":"stone_wall","metal":"metal_wall","armored":"armored_wall","sheet":"sheet_door","garage":"garage_door","door":"sheet_door","armordoor":"armored_door"}
         target = aliases.get(target, target)
         if target not in RAID_COSTS:
-            return "Не знаю цель. !raid"
+            return "Не знаю цель. !help"
         count = 1
         if len(args) > 1:
             try:
@@ -606,37 +606,39 @@ async def rust_command_reply(cmd: str, args: list[str], user_id: int | None) -> 
                 count = 1
         name, costs = RAID_COSTS[target]
         parts = [f"{k}:{v*count}" for k, v in costs.items()]
-        return f"{name} x{count} — " + ", ".join(parts)
+        return f"{name} x{count} - " + ", ".join(parts)
 
     srv = get_active_rust_server()
     if not srv:
         return "Нет активного сервера. В Telegram отправь ip:port."
     details = build_server_details(srv, user_id)
     if not details:
-        return "Нет Rust+ токена. В Telegram отправь токен."
+        return "Нет Rust+ токена. В Telegram отправь /token."
     socket_client = RustSocket(details)
     try:
-        await socket_client.connect()
+        await asyncio.wait_for(socket_client.connect(), timeout=20)
         if cmd in {"time"}:
-            rust_time = await socket_client.get_time()
+            rust_time = await asyncio.wait_for(socket_client.get_time(), timeout=15)
             return f"Время: {format_rust_clock(getattr(rust_time, 'time', 0))}"
         if cmd in {"pop", "online", "players"}:
-            info = await socket_client.get_info()
+            info = await asyncio.wait_for(socket_client.get_info(), timeout=15)
             return f"Онлайн: {info.players}/{info.max_players} (очередь {info.queued_players})"
         if cmd in {"events"}:
-            rust_time = await socket_client.get_time()
-            markers = await socket_client.get_markers()
+            rust_time = await asyncio.wait_for(socket_client.get_time(), timeout=15)
+            markers = await asyncio.wait_for(socket_client.get_markers(), timeout=15)
             cargo = sum(1 for m in markers if getattr(m, "type", None) == 5)
             heli = sum(1 for m in markers if getattr(m, "type", None) == 8)
             chinook = sum(1 for m in markers if getattr(m, "type", None) == 4)
             crates = sum(1 for m in markers if getattr(m, "type", None) == 6)
             return f"{format_rust_clock(getattr(rust_time,'time',0))} | cargo:{'да' if cargo else 'нет'} heli:{'да' if heli else 'нет'} chinook:{'да' if chinook else 'нет'} crates:{crates}"
         return "Не знаю команду. !help"
+    except asyncio.TimeoutError:
+        return "Ошибка: таймаут Rust+"
     except Exception as e:
         return f"Ошибка: {str(e)[:80]}"
     finally:
         try:
-            await socket_client.disconnect()
+            await asyncio.wait_for(socket_client.disconnect(), timeout=5)
         except Exception:
             pass
 
@@ -666,15 +668,15 @@ async def watch_rust_team_chat() -> None:
 
             socket_client = RustSocket(details)
             try:
-                await socket_client.connect()
-                messages = await socket_client.get_team_chat()
+                await asyncio.wait_for(socket_client.connect(), timeout=20)
+                messages = await asyncio.wait_for(socket_client.get_team_chat(), timeout=15)
                 own_steam_id = str(details.player_id)
 
                 markers_ok = False
                 markers = []
                 if EVENT_ALERTS_ENABLED:
                     try:
-                        markers = await socket_client.get_markers()
+                        markers = await asyncio.wait_for(socket_client.get_markers(), timeout=15)
                         markers_ok = True
                     except Exception:
                         markers_ok = False
@@ -709,7 +711,7 @@ async def watch_rust_team_chat() -> None:
                 # Авто-уведомления о смерти (Rust+ team info): ник | квадрат | время
                 if settings.get("death_notify", False):
                     try:
-                        team = await socket_client.get_team_info()
+                        team = await asyncio.wait_for(socket_client.get_team_info(), timeout=15)
                         members = getattr(team, "members", None)
                         if isinstance(members, list):
                             for member in members:
@@ -791,7 +793,7 @@ async def watch_rust_team_chat() -> None:
                     _last_event_state = new_state
             finally:
                 try:
-                    await socket_client.disconnect()
+                    await asyncio.wait_for(socket_client.disconnect(), timeout=5)
                 except Exception:
                     pass
             first_pass = False
@@ -826,28 +828,29 @@ async def cmd_start(message: types.Message):
 @dp.message(Command("help"))
 async def cmd_help(message: types.Message):
     await message.answer(
-        "<b>??????? ?? ????????</b>\n\n"
+        "<b>Справка по командам</b>\n\n"
         "<b>Telegram:</b>\n"
-        "? <code>/start</code> ? ??????????? ? ?????? ????\n"
-        "? <code>/help</code> ? ???????? ??? ???????\n"
-        "? <code>ip:port</code> ? ????????? ?????? ??????? ? ??????? ??? ????????\n"
-        "? <code>/server ip:port</code> ? ?????? ???????? ?????? ???????\n"
-        "? <code>/server</code> ? ???????? ??????? ???????? ??????\n"
-        "? <code>/time</code> ? ??????? ????? ?? ???????? ??????? (Rust+)\n"
-        "? <code>/events</code> ? ?????? ?? ?????: cargo/heli/chinook/crates (Rust+)\n"
-        "? <code>/grid X Z [size]</code> ? ????????? ?????????? ? ??????? ?????\n"
-        "? <code>/raid [????] [???-??]</code> ? ??????????? ????? (stone/metal/armored/door/garage/armordoor)\n"
-        "? <code>/death &lt;??????&gt;</code> ? ????????? ?????? ?????? (???/???????/?????)\n"
-        "? <code>/alerts</code> ? ????????? ??????????? ?? ???????\n"
-        "? <code>/token ...</code> ? ????????? Rust+ ????? ??? ?????? Telegram ID\n"
-        "? <code>/fcm</code> ? ???????????????? FCM (????? FCM_* ??????????)\n\n"
-        "<b>? Rust team chat (?????? ? ????):</b>\n"
-        "? <code>!help</code> ? ?????? ??????\n"
-        "? <code>!time</code> ? ??????? ?????\n"
-        "? <code>!pop</code> ? ??????/???????\n"
-        "? <code>!events</code> ? ?????? ?? ?????\n"
-        "? <code>!raid stone 2</code> ? ??????????? ?????\n"
-        "? <code>!grid -450 820</code> ? ?????????? ? ???????",
+        "• <code>/start</code> — запуск и список команд\n"
+        "• <code>/help</code> — эта справка\n"
+        "• <code>ip:port</code> — статус сервера (A2S) и сделать его активным\n"
+        "• <code>/server ip:port</code> — выбрать активный сервер\n"
+        "• <code>/server</code> — показать активный сервер\n"
+        "• <code>/time</code> — игровое время (Rust+)\n"
+        "• <code>/events</code> — ивенты: cargo/heli/chinook/crates (Rust+)\n"
+        "• <code>/grid X Z [size]</code> — координаты в квадрат карты\n"
+        "• <code>/raid [цель] [кол-во]</code> — калькулятор рейда (stone/metal/armored/door/garage/armordoor)\n"
+        "• <code>/death on|off|status</code> — авто-уведомление о смерти в Rust team chat (ник | квадрат | время)\n"
+        "• <code>/death Ник D6</code> — отправить сообщение о смерти вручную\n"
+        "• <code>/alerts</code> — настройки уведомлений об ивентах/смертях\n"
+        "• <code>/token ...</code> — сохранить Rust+ токен для вашего Telegram ID\n"
+        "• <code>/fcm</code> — зарегистрировать FCM (нужны FCM_* переменные)\n\n"
+        "<b>В Rust team chat (через Rust+):</b>\n"
+        "• <code>!help</code> — список команд\n"
+        "• <code>!time</code> — игровое время\n"
+        "• <code>!pop</code> — онлайн/очередь\n"
+        "• <code>!events</code> — ивенты на карте\n"
+        "• <code>!raid stone 2</code> — калькулятор рейда\n"
+        "• <code>!grid -450 820</code> — координаты в квадрат",
         parse_mode="HTML",
     )
 
@@ -929,9 +932,8 @@ async def cmd_time(message: Message):
     socket_client = RustSocket(details)
 
     try:
-        await socket_client.connect()
-        rust_time = await socket_client.get_time()
-        await socket_client.disconnect()
+        await asyncio.wait_for(socket_client.connect(), timeout=20)
+        rust_time = await asyncio.wait_for(socket_client.get_time(), timeout=20)
 
         await wait_msg.edit_text(
             f"<b>Время на сервере: {srv.get('name', srv['ip'])}</b>\n"
@@ -939,12 +941,18 @@ async def cmd_time(message: Message):
             f"<i>Обновлено: {time.strftime('%H:%M:%S')}</i>",
             parse_mode="HTML",
         )
+    except asyncio.TimeoutError:
+        await wait_msg.edit_text(
+            "[ERR] Rust+ не ответил (таймаут). Проверь: активный сервер, Rust+ токен/пару, онлайн сервера.",
+            parse_mode="HTML",
+        )
     except Exception as e:
+        await wait_msg.edit_text(f"[ERR] Не удалось получить время: <code>{e}</code>", parse_mode="HTML")
+    finally:
         try:
-            await socket_client.disconnect()
+            await asyncio.wait_for(socket_client.disconnect(), timeout=5)
         except Exception:
             pass
-        await wait_msg.edit_text(f"[ERR] Не удалось получить время: <code>{e}</code>", parse_mode="HTML")
 
 
 @dp.message(Command("events"))
@@ -972,11 +980,10 @@ async def cmd_events(message: Message):
     socket_client = RustSocket(details)
 
     try:
-        await socket_client.connect()
-        info = await socket_client.get_info()
-        rust_time = await socket_client.get_time()
-        markers = await socket_client.get_markers()
-        await socket_client.disconnect()
+        await asyncio.wait_for(socket_client.connect(), timeout=20)
+        info = await asyncio.wait_for(socket_client.get_info(), timeout=20)
+        rust_time = await asyncio.wait_for(socket_client.get_time(), timeout=20)
+        markers = await asyncio.wait_for(socket_client.get_markers(), timeout=20)
 
         cargo = sum(1 for m in markers if getattr(m, "type", None) == 5)
         heli = sum(1 for m in markers if getattr(m, "type", None) == 8)
@@ -996,12 +1003,18 @@ async def cmd_events(message: Message):
             f"<i>Обновлено: {time.strftime('%H:%M:%S')}</i>"
         )
         await wait_msg.edit_text(text, parse_mode="HTML")
+    except asyncio.TimeoutError:
+        await wait_msg.edit_text(
+            "[ERR] Rust+ не ответил (таймаут). Проверь Rust+ пару/токен, активный сервер и доступность Rust+.",
+            parse_mode="HTML",
+        )
     except Exception as e:
+        await wait_msg.edit_text(f"[ERR] Ошибка Rust+: <code>{e}</code>", parse_mode="HTML")
+    finally:
         try:
-            await socket_client.disconnect()
+            await asyncio.wait_for(socket_client.disconnect(), timeout=5)
         except Exception:
             pass
-        await wait_msg.edit_text(f"[ERR] Ошибка Rust+: <code>{e}</code>", parse_mode="HTML")
 
 
 @dp.message(Command("server"))
@@ -1154,14 +1167,16 @@ async def cmd_death(message: Message):
         if details:
             socket_client = RustSocket(details)
             try:
-                await socket_client.connect()
-                await socket_client.send_team_message(death_text[:180])
+                await asyncio.wait_for(socket_client.connect(), timeout=20)
+                await asyncio.wait_for(socket_client.send_team_message(death_text[:180]), timeout=15)
                 sent = True
+            except asyncio.TimeoutError:
+                err = "таймаут подключения к Rust+"
             except Exception as e:
                 err = str(e)
             finally:
                 try:
-                    await socket_client.disconnect()
+                    await asyncio.wait_for(socket_client.disconnect(), timeout=5)
                 except Exception:
                     pass
         else:
@@ -1176,7 +1191,7 @@ async def cmd_death(message: Message):
 async def handle_text(message: types.Message):
     raw = (message.text or "").strip()
 
-    # Если пользователь просто вставил токен без команды /token — сохраняем молча и безопасно
+    # Если пользователь просто скинул токен (или ссылку /token) — сохраняем токен по Telegram ID
     if looks_like_token(raw):
         if not is_admin(message.from_user.id if message.from_user else None):
             return
@@ -1187,8 +1202,8 @@ async def handle_text(message: types.Message):
         saved = save_user_token(raw, message.from_user.id)
         steam_line = f"\n<b>Steam ID:</b> <code>{saved['steam_id']}</code>" if saved.get("steam_id") else ""
         await message.answer(
-            f"[OK] <b>Токен сохранён для твоего ID {message.from_user.id}!</b>{steam_line}\n"
-            "Теперь отправь <code>ip:port</code> для проверки сервера.",
+            f"[OK] <b>Токен сохранён для вашего ID {message.from_user.id}!</b>{steam_line}\n"
+            "Теперь скиньте <code>ip:port</code> для статуса сервера.",
             parse_mode="HTML",
         )
         return
@@ -1196,7 +1211,7 @@ async def handle_text(message: types.Message):
     parsed = parse_address(raw)
     if not parsed:
         await message.answer(
-            "Кинь адрес сервера в виде <code>79.137.98.16:28015</code>, токен или команду <code>/death ...</code>",
+            "Пришлите адрес сервера в виде <code>79.137.98.16:28015</code>, либо используйте <code>/help</code>",
             parse_mode="HTML",
         )
         return
