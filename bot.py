@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import base64
 import json
 import logging
@@ -916,7 +916,7 @@ async def cmd_time(message: Message):
     if not srv:
         await message.answer(
             "Для Rust+ нужен активный сервер в <code>servers.json</code> (хотя бы <code>ip</code> и <code>port</code>).\n"
-            "Токен можно просто отправить боту — он привяжется к твоему Telegram ID.",
+            "Просто скинь <code>ip:port</code> — бот покажет статус и запомнит сервер.",
             parse_mode="HTML",
         )
         return
