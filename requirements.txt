@@ -1,0 +1,5 @@
+aiogram>=3.7.0
+aiohttp>=3.9.0
+aiohttp-socks>=0.8.0
+python-a2s>=1.4.2
+rustplus>=6.2.1

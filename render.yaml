@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: rustinfo-bot
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    healthCheckPath: /health
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: ADMIN_ID
+        value: "7039849964"
+      - key: RUST_MAP_SIZE
+        value: "4000"
+      - key: TOKEN_FILE
+        value: "data/token.json"
+      - key: SERVERS_FILE
+        value: "data/servers.json"
+      - key: TELEGRAM_PROXY
+        sync: false
+      - key: FCM_API_KEY
+        sync: false
+      - key: FCM_PROJECT_ID
+        sync: false
+      - key: FCM_SENDER_ID
+        sync: false
+      - key: FCM_APP_ID
+        sync: false
+      - key: FCM_PACKAGE_CERT
+        sync: false
